@@ -4,7 +4,7 @@ from chatfaq_sdk.layers import Message
 
 
 async def send_greeting(sdk: ChatFAQSDK, ctx: dict):
-    yield Message("How can we help you?", allow_feedback=False)
+    yield Message("How can we help you?")
 
 
 async def send_answer(sdk: ChatFAQSDK, ctx: dict):
@@ -24,6 +24,5 @@ _to_answer = Transition(
 )
 
 fsm_definition = FSMDefinition(
-    states=[greeting_state, answering_state],
-    transitions=[_to_answer]
+    states=[greeting_state, answering_state], transitions=[_to_answer]
 )

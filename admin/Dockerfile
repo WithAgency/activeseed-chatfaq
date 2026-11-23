@@ -1,6 +1,6 @@
-FROM modelw/base:2023.03
+FROM modelw/base:2026.10
 
-COPY --chown=user package.json package-lock.json ./
+COPY --chown=user .npmrc package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 
 RUN modelw-docker install
 
