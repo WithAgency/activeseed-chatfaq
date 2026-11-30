@@ -1,94 +1,98 @@
 <template>
-    <div class="chat-wrapper" :class="{ 'dark-mode': store.darkMode, 'fit-to-parent': store.fitToParent, 'stick-input-prompt': store.stickInputPrompt }" @click="store.menuOpened = false">
-        <div class="conversation-content" ref="conversationContent" :class="{'dark-mode': store.darkMode, 'fit-to-parent-conversation-content': store.fitToParent}">
-            <div class="stacks" v-for="(message, index) in store.messages">
-                <ChatMsgManager
-                    v-if="isRenderableStackType(message)"
-                    :message="message"
-                    :key="message.stack_id"
-                    :is-last-of-type="isLastOfType(index)"
-                    :is-first="index === 0"
-                    :is-last="index === store.messages.length - 1"
-                ></ChatMsgManager>
+    <div class="chat-wrapper"
+         :class="{ 'dark-mode': store.darkMode, 'fit-to-parent': store.fitToParent, 'stick-input-prompt': store.stickInputPrompt, 'split-screen': store.splitScreenIframe}"
+         @click="store.menuOpened = false">
+        <div class="right-content" :style="rightContentStyle">
+            <div class="conversation-content" ref="conversationContent"
+                 :class="{'dark-mode': store.darkMode, 'fit-to-parent-conversation-content': store.fitToParent}">
+                <div class="stacks" :class="{'merge-to-prev': getFirstLayerMergeToPrev(message)}"
+                     v-for="(message, index) in store.messages">
+                    <ChatMsgManager
+                        v-if="isRenderableStackType(message)"
+                        :message="message"
+                        :key="message.stack_id"
+                        :is-last-of-type="isLastOfType(index)"
+                        :is-first="index === 0"
+                        :is-last="index === store.messages.length - 1"
+                    ></ChatMsgManager>
+                </div>
+                <LoaderMsg v-if="store.waitingForResponse"></LoaderMsg>
             </div>
-            <LoaderMsg v-if="store.waitingForResponse"></LoaderMsg>
-        </div>
-        <div class="alert-message" :class="{ 'fade-out': feedbackSentDisabled, 'dark-mode': store.darkMode }">
-            {{ $t("feedbacksent") }}
-        </div>
-        <div class="alert-message"
-             :class="{ 'fade-out': !store.disconnected, 'dark-mode': store.darkMode, 'pulsating': store.disconnected }">
-            {{ $t("connectingtoserver") }}
-        </div>
-        <div class="chat-prompt-wrapper" :class="{ 'dark-mode': store.darkMode, 'stick-input-prompt': store.stickInputPrompt, 'fit-to-parent-prompt': store.fitToParent }">
-            <div class="chat-prompt-outer">
-                <Attach v-if="store.allowAttachments" class="attach-buttom"/>
-                <div
-                    :placeholder="$t('writeaquestionhere')"
-                    class="chat-prompt"
-                    :class="{ 
-                        'dark-mode': store.darkMode, 
-                        'maximized': store.maximized,
-                        'disabled': isFinalFeedback 
-                    }"
-                    ref="chatInput"
-                    @keydown="(ev) => manageHotKeys(ev, sendMessage)"
-                    :contenteditable="!isFinalFeedback"
-                    @input="($event)=>thereIsContent = $event.target.innerHTML.trim().length !== 0"
-                />
+            <div class="alert-message" :class="{ 'fade-out': feedbackSentDisabled, 'dark-mode': store.darkMode }">
+                {{ $t("feedbacksent") }}
             </div>
-            <div class="prompt-right-button" 
-                 :class="{
-                     'dark-mode': store.darkMode,
-                     'disabled': isFinalFeedback
-                 }" 
-                 @click="() => { 
-                     if (!isFinalFeedback && availableMicro) { 
-                         speechToText() 
-                     } else if (!isFinalFeedback && availableSend) { 
-                         sendMessage() 
-                     }
-                 }">
-                <div v-if="speechRecognitionRunning" class="micro-anim-elm has-scale-animation"></div>
-                <div v-if="speechRecognitionRunning" class="micro-anim-elm has-scale-animation has-delay-short"></div>
-                <Microphone v-if="availableMicro" class="chat-prompt-button micro" :class="{'dark-mode': store.darkMode, 'active': activeMicro}"/>
-                <Send v-else-if="availableSend" class="chat-prompt-button send" :class="{'dark-mode': store.darkMode, 'active': activeSend}"/>
+            <div class="alert-message"
+                 :class="{ 'fade-out': !store.disconnected, 'dark-mode': store.darkMode, 'pulsating': store.disconnected }">
+                {{ $t("connectingtoserver") }}
             </div>
+            <ChatPrompt @send="(msg) => sendMessage(msg)"/>
+        </div>
+
+        <div v-if="store.splitScreenIframe"
+             class="resizable-divider"
+             @mousedown="startResize"
+             :class="{'dark-mode': store.darkMode}">
+        </div>
+
+        <div v-if="store.splitScreenIframe" class="split-screen-iframe-container" :style="iframeContainerStyle">
+            <iframe
+                class="split-screen-iframe"
+                :src="store.splitScreenIframe"
+                allowfullscreen
+            ></iframe>
         </div>
     </div>
 </template>
 
 <script setup>
-import {ref, watch, nextTick, onMounted, computed} from "vue";
+import {ref, watch, nextTick, onMounted, computed, onUnmounted} from "vue";
 import {useGlobalStore} from "~/store";
 import LoaderMsg from "~/components/chat/LoaderMsg.vue";
 import ChatMsgManager from "~/components/chat/msgs/ChatMsgManager.vue";
-import Microphone from "~/components/icons/Microphone.vue";
-import Send from "~/components/icons/Send.vue";
-import Attach from "~/components/icons/Attach.vue";
+import ChatPrompt from "~/components/chat/ChatPrompt.vue";
+import {createTextMessage, createMessage} from "~/utils";
+
 const store = useGlobalStore();
 
 const chatInput = ref(null);
 const conversationContent = ref(null)
 const feedbackSentDisabled = ref(true)
-const thereIsContent = ref(false)
-const notRenderableStackTypes = ["gtm_tag", undefined]
-const isFinalFeedback = ref(false)
-
+let notRenderableStackTypes = ["gtm_tag", "close_conversation", undefined]
+notRenderableStackTypes = notRenderableStackTypes.concat(store.notRenderableStackTypes)
 let ws = undefined
-let historyIndexHumanMsg = -1
 
-const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-const speechRecognition = ref(new SpeechRecognition())
-const speechRecognitionRunning = ref(false)
+// --- Resizing functionality ---
+const rightContentWidth = ref( '100%' );
+const iframeContainerWidth = ref('0');
+const isResizing = ref(false);
+const startX = ref(0);
+const startRightWidth = ref(0);
+// Computed styles
+const rightContentStyle = computed(() => ({
+    width: rightContentWidth.value
+}));
 
+const iframeContainerStyle = computed(() => ({
+    width: iframeContainerWidth.value,
+    pointerEvents: isResizing.value ? 'none' : 'auto'
+}));
+
+watch(() => store.splitScreenIframe, () => {
+    if (store.splitScreenIframe) {
+        rightContentWidth.value = '50%';
+        iframeContainerWidth.value = '50%';
+    } else {
+        rightContentWidth.value = '100%';
+        iframeContainerWidth.value = '0';
+    }
+})
 watch(() => store.scrollToBottom, scrollConversationDown)
 watch(() => store.selectedPlConversationId, createConnection)
 watch(() => store.feedbackSent, animateFeedbackSent)
 watch(() => store.resendMsgId, resendMsg)
 watch(() => store.messagesToBeSentSignal, sendMessagesToBeSent)
 watch(() => store.selectedPlConversationId, () => {
-    isFinalFeedback.value = false
+    store.conversationClosed = false
 })
 
 onMounted(async () => {
@@ -97,6 +101,10 @@ onMounted(async () => {
 
 function isLastOfType(index) {
     return index === store.messages.length - 1 || store.messages[index + 1].sender.type !== store.messages[index].sender.type
+}
+
+function getFirstLayerMergeToPrev(message) {
+    return message?.stack[0]?.payload.merge_to_prev;
 }
 
 function scrollConversationDown() {
@@ -115,13 +123,13 @@ function animateFeedbackSent() {
         feedbackSentDisabled.value = true
     }, 1500)
 }
+
 function isRenderableStackType(message) {
     return !notRenderableStackTypes.includes(message.stack[0]?.type)
 }
 
-
 function createConnection() {
-    if(store.previewMode)
+    if (store.previewMode)
         return
 
     if (ws)
@@ -135,6 +143,16 @@ function createConnection() {
         if (queryParams.length) queryParams += "&"
         else queryParams = "?"
         queryParams += `token=${encodeURIComponent(store.authToken)}`
+    }
+
+
+    if (store.stateOverride) {
+        if (queryParams.length) {
+            queryParams += "&"
+        } else {
+            queryParams = "?"
+        }
+        queryParams += `state_override=${encodeURIComponent(store.stateOverride)}`
     }
 
     ws = new WebSocket(
@@ -157,12 +175,12 @@ function createConnection() {
             store.scrollToBottom += 1;
         if (isFullyScrolled())  // Scroll down if user is at the bottom
             store.scrollToBottom += 1;
-        if (msg.stack[0]?.type === 'star_rating' || msg.stack[0]?.type === 'text_feedback')
-            isFinalFeedback.value = true
+        if (msg.stack[0]?.type === 'close_conversation')
+            store.conversationClosed = true
 
         sendToGTM(msg)
         store.addMessage(msg);
-        if(store.messages.length === 1)
+        if (store.messages.length === 1)
             await store.gatherConversations()
     };
     ws.onopen = async function () {
@@ -173,21 +191,7 @@ function createConnection() {
     ws.onclose = function (e) {
         if (e.code === 4000 || e.code === 3000) {  // SDK not existent or RPC worker not connected || Authentication error
             let _msg = e.reason
-            store.addMessage({
-                "sender": {
-                    "type": "bot",
-                    "platform": "WS",
-                },
-                "stack": [{
-                    "type": "message",
-                    "payload": {
-                        "content": _msg
-                    },
-                }],
-                "stack_id": Math.random().toString(36).substring(7),
-                "stack_group_id": Math.random().toString(36).substring(7),
-                "last": true,
-            });
+            store.addMessage(createTextMessage("bot", _msg));
             return;
         }
         if (plConversationId !== store.selectedPlConversationId)
@@ -201,7 +205,7 @@ function createConnection() {
 
 
 async function initializeConversation() {
-    if(store.previewMode)
+    if (store.previewMode)
         return
 
     if (store.initialSelectedPlConversationId) {
@@ -210,57 +214,13 @@ async function initializeConversation() {
             return await store.openConversation(store.initialSelectedPlConversationId);
         }
     }
-    isFinalFeedback.value = false
+    store.conversationClosed = false
     store.createNewConversation(store.initialSelectedPlConversationId);
 }
 
-function manageHotKeys(ev, cb) {
-    const _s = window.getSelection()
-    const _r = window.getSelection().getRangeAt(0)
-    const atTheBeginning = _r.endOffset === 0 && !_r.previousSibling;
-    const atTheEnd = _r.endOffset === _s.focusNode.length && !_r.endContainer.nextSibling;
-
-    if (ev.key === 'Enter' && !ev.shiftKey) {
-        ev.preventDefault()
-        cb();
-    }
-    else if (ev.key === 'ArrowUp' && atTheBeginning) {
-        // Search for the previous human message from the index historyIndexHumanMsg
-        if (historyIndexHumanMsg === -1)
-            historyIndexHumanMsg = store.messages.length
-        ev.preventDefault()
-        if (store.messages) {
-            for (let i = historyIndexHumanMsg - 1; i >= 0; i--) {
-                if (store.messages[i].sender.type === 'human') {
-                    chatInput.value.innerText = store.messages[i].stack[0].payload.content
-                    historyIndexHumanMsg = i
-                    break
-                }
-            }
-        }
-    }
-    else if (ev.key === 'ArrowDown' && atTheEnd) { // Searcg for the next human message from the index historyIndexHumanMsg
-        ev.preventDefault()
-        if (historyIndexHumanMsg === -1)
-            historyIndexHumanMsg = store.messages.length
-        if (store.messages) {
-            for (let i = historyIndexHumanMsg + 1; i < store.messages.length; i++) {
-                if (store.messages[i].sender.type === 'human') {
-                    chatInput.value.innerText = store.messages[i].stack[0].payload.content
-                    historyIndexHumanMsg = i
-                    break
-                }
-            }
-        }
-    }
-}
-
-function sendMessage(_message) {
-    if (!canSend())
+function sendMessage(message) {
+    if (!store.canSendMsg)
         return;
-    historyIndexHumanMsg = -1
-
-    const message = _message ? _message : createMessageFromInputPrompt()
 
     if (!message)
         return
@@ -268,12 +228,12 @@ function sendMessage(_message) {
     store.messages.push(message);
     ws.send(JSON.stringify(message));
     store.scrollToBottom += 1;
-    
+
     chatInput.value?.blur(); // Remove focus from the input
 }
 
 function sendMessagesToBeSent() {
-    if(!canSend()) {
+    if (!store.canSendMsg) {
         setTimeout(() => sendMessagesToBeSent(), 1000)
         return
     }
@@ -281,39 +241,6 @@ function sendMessagesToBeSent() {
     while (store.messagesToBeSent.length) {
         sendMessage(store.messagesToBeSent.pop());
     }
-
-}
-
-function canSend() {
-    return !store.waitingForResponse && !store.disconnected && !speechRecognitionRunning.value && !isFinalFeedback.value
-}
-
-function createMessageFromInputPrompt() {
-    if (!thereIsContent.value)
-        return
-
-    const user_message = chatInput.value.innerText.trim()
-    const message = {
-        "sender": {
-            "type": "human",
-            "platform": "WS",
-        },
-        "stack": [{
-            "type": "message",
-            "payload": {
-                "content": user_message
-            },
-        }],
-        "stack_id": "0",
-        "stack_group_id": "0",
-        "last": true,
-    };
-    if (store.userId !== undefined)
-        message["sender"]["id"] = store.userId
-
-    chatInput.value.innerText = "";
-    thereIsContent.value = false
-    return message
 }
 
 function resendMsg(msgId) {
@@ -334,83 +261,53 @@ function sendToGTM(msg) {
     }
 }
 
-function speechToText() {
-    const sr = speechRecognition.value;
-    if (speechRecognitionRunning.value) {
-        sr.stop()
-        return
-    }
+document.addEventListener("request-text-message-send", (ev) => sendMessage(createTextMessage("human", ev.detail)))
+document.addEventListener("request-message-send", (ev) => sendMessage(createMessage("human", ev.detail)))
 
-    sr.lang = 'en-US';
-    sr.continuous = false;
-    sr.interimResults = true;
-    sr.maxAlternatives = 1;
+// --- Resizing functionality ---
+// Resize methods
+function startResize(e) {
+    isResizing.value = true;
+    startX.value = e.clientX;
+    startRightWidth.value = parseInt(rightContentWidth.value);
 
-    sr.onaudioend = () => {
-        sr.stop();
-    }
-    sr.soundend = () => {
-        sr.stop();
-    }
-    sr.onresult = (event) => {
-        const speechToText = event.results[0][0].transcript;
-        chatInput.value.innerText += speechToText;
-        sr.stop();
-    }
-    sr.onresult = (event) => {
-        var final = "";
-        var interim = "";
+    // Add event listeners
+    document.addEventListener('mousemove', resize);
+    document.addEventListener('mouseup', stopResize);
 
-        for (let i = 0; i < event.results.length; ++i) {
-            if (event.results[i].final) {
-                final += event.results[i][0].transcript;
-            } else {
-                interim += event.results[i][0].transcript;
-            }
-        }
-        if (event.results[0].final)
-            chatInput.value.innerText = final;
-        else
-            chatInput.value.innerText = interim;
-    }
-    sr.onspeechend = () => {
-        sr.stop();
-    }
-    sr.onerror = (event) => {
-        console.error('Error occurred in the speech recognition: ' + event.error);
-        sr.stop();
-    }
-    sr.onstart = () => {
-        speechRecognitionRunning.value = true;
-    }
-    sr.onend = () => {
-        speechRecognitionRunning.value = false;
-        thereIsContent.value = chatInput.value.innerText.length !== 0
-        if (store.speechRecognitionAutoSend)
-            sendMessage();
-    }
-    sr.start();
+    // Prevent text selection during resize
+    // e.preventDefault();
 }
 
-const availableSend = computed(() => {
-    return !store.speechRecognition || thereIsContent.value
-})
-const availableMicro = computed(() => {
-    return store.speechRecognition && !thereIsContent.value
-})
-const activeSend = computed(() => {
-    return thereIsContent.value && !store.waitingForResponse && !store.disconnected && !speechRecognitionRunning.value
-})
-const activeMicro = computed(() => {
-    return !speechRecognitionRunning.value
-})
+function resize(e) {
+    if (!isResizing.value) return;
+
+    const chatWrapper = document.querySelector('.chat-wrapper');
+    const totalWidth = chatWrapper.offsetWidth;
+
+    // Calculate the new width based on mouse movement
+    const dx = e.clientX - startX.value;
+    const newRightWidth = Math.max(20, Math.min(80, (startRightWidth.value + dx / totalWidth * 100)));
+
+    // Update the widths
+    rightContentWidth.value = `${newRightWidth}%`;
+    iframeContainerWidth.value = `${100 - newRightWidth}%`;
+}
+
+function stopResize() {
+    isResizing.value = false;
+    document.removeEventListener('mousemove', resize);
+    document.removeEventListener('mouseup', stopResize);
+}
+
+// Clean up event listeners when component is unmounted
+onUnmounted(() => {
+    document.removeEventListener('mousemove', resize);
+    document.removeEventListener('mouseup', stopResize);
+});
 
 </script>
 <style scoped lang="scss">
-
-
-
-
 .chat-wrapper {
     font: $chatfaq-font-body-s;
     font-style: normal;
@@ -419,12 +316,53 @@ const activeMicro = computed(() => {
     width: 100%;
     display: flex;
     flex-direction: column;
-
     background-color: $chatfaq-color-chat-background-light;
+
+    &.split-screen {
+        flex-direction: row;
+        overflow: hidden !important;
+    }
+
+    .right-content {
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        height: 100%;
+        // width: 100%;
+        // transition: width 0.05s ease;
+
+    }
+
+
+    .resizable-divider {
+        width: 8px;
+        opacity: 0;
+        height: 100%;
+        background-color: #f0f0f0;
+        cursor: col-resize;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        z-index: 10;
+    }
+
+    .split-screen-iframe-container {
+        height: 100%;
+        // width: 100%;
+        box-shadow: 0px 2px 18px 0px #0000001A;
+        // transition: width 0.05s ease;
+    }
+
+    .split-screen-iframe {
+        height: 100%;
+        width: 100%;
+        border: 0;
+    }
 
     &.dark-mode {
         background-color: $chatfaq-color-chat-background-dark;
     }
+
     &.fit-to-parent {
         border: unset !important;
         border-radius: inherit !important;
@@ -433,63 +371,6 @@ const activeMicro = computed(() => {
 
     &.stick-input-prompt {
         overflow: initial !important;
-    }
-}
-
-.chat-prompt-wrapper {
-    padding: 24px;
-    display: flex;
-    background-color: $chatfaq-color-chat-background-light;
-    &.dark-mode {
-        background-color: $chatfaq-color-chat-background-dark;
-    }
-
-    &.fit-to-parent-prompt {
-        border-radius: inherit;
-    }
-    .chat-prompt-outer {
-        width: 100%;
-        display: flex;
-        border-radius: 4px;
-        border: 1px solid $chatfaq-color-chatInput-border-light !important;
-        box-shadow: 0px 4px 4px $chatfaq-box-shadows-color;
-
-        .attach-buttom {
-            margin-top: auto;
-            margin-bottom: auto;
-            line-height: 100%;
-            margin-left: 16px;
-            cursor: pointer;
-            color: $chatfaq-attach-icon-color-light;
-            &.dark-mode {
-                color: $chatfaq-attach-icon-color-dark;
-            }
-
-        }
-    }
-
-    &.stick-input-prompt {
-        position: sticky;
-        bottom: 0px;
-    }
-    .prompt-right-button {
-        position: relative;
-        flex: 0 0 40px;
-        height: 40px;
-        margin-left: 8px;
-        border-radius: 4px;
-        display: flex;
-        cursor: pointer;
-        background-color: $chatfaq-prompt-button-background-color-light;
-        &.dark-mode {
-            background-color: $chatfaq-prompt-button-background-color-dark;
-        }
-
-        &.disabled {
-            cursor: not-allowed;
-            opacity: 0.6;
-            pointer-events: none;
-        }
     }
 }
 
@@ -502,7 +383,6 @@ const activeMicro = computed(() => {
         color: $chatfaq-color-alertMessage-text-dark;
     }
 }
-
 
 .pulsating {
     animation-duration: 2s;
@@ -532,8 +412,6 @@ const activeMicro = computed(() => {
 }
 
 .conversation-content {
-    height: 100%;
-    width: 100%;
     overflow-x: hidden;
 
     @include scroll-style();
@@ -541,141 +419,13 @@ const activeMicro = computed(() => {
     &.dark-mode {
         @include scroll-style($chatfaq-color-scrollBar-dark);
     }
+
     &.fit-to-parent-conversation-content {
         min-height: inherit;
     }
 }
 
-.chat-prompt, .chat-prompt:focus, .chat-prompt:hover {
-    width: 100%;
-    word-wrap: break-word;
-    border: 0;
-    outline: 0;
-    margin-left: 16px;
-    background-color: transparent;
-    color: $chatfaq-color-chatInput-text-light;
-    @include scroll-style();
-
-    &.dark-mode {
-        @include scroll-style($chatfaq-color-scrollBar-dark);
-    }
+.merge-to-prev {
+    display: none;
 }
-
-[contenteditable][placeholder]:empty:before {
-    content: attr(placeholder);
-    position: absolute;
-    color: $chatfaq-color-chatPlaceholder-text-light;
-    background-color: transparent;
-    font-style: italic;
-    cursor: text;
-}
-
-.dark-mode[contenteditable][placeholder]:empty:before {
-    color: $chatfaq-color-chatPlaceholder-text-dark;
-}
-
-.chat-prompt {
-    font: $chatfaq-font-caption-md;
-    font-style: normal;
-    min-height: 1em;
-    overflow-x: hidden;
-    overflow-y: auto;
-    margin-top: auto;
-    margin-bottom: auto;
-    max-height: 80px;
-
-    &.maximized {
-        max-height: 190px;
-    }
-
-    &::placeholder {
-        font-style: italic;
-        color: $chatfaq-color-chatInput-text-light;
-    }
-
-    &.dark-mode {
-        color: $chatfaq-color-chatPlaceholder-text-dark;
-
-        &::placeholder {
-            color: $chatfaq-color-chatInput-text-dark;
-        }
-    }
-
-    &.disabled {
-        cursor: not-allowed;
-        opacity: 0.6;
-        pointer-events: none;
-    }
-}
-
-.chat-prompt-button, .chat-prompt-button:focus, .chat-prompt-button:hover {
-    cursor: pointer;
-    height: 16px;
-    align-self: end;
-    opacity: 0.6;
-    margin: auto;
-    z-index: 1;
-
-    &.send {
-        color: $chatfaq-send-icon-color-light;
-        &.dark-mode {
-            color: $chatfaq-send-icon-color-dark;
-        }
-    }
-    &.micro {
-        color: $chatfaq-microphone-icon-color-light;
-        &.dark-mode {
-            color: $chatfaq-microphone-icon-color-dark;
-        }
-    }
-
-    &.active {
-        opacity: 1;
-    }
-}
-@keyframes fadeIn {
-    0% {
-        opacity: 0;
-    }
-    100% {
-        opacity: 1;
-    }
-}
-
-@keyframes smallScale {
-    0% {
-        transform: scale(1);
-        opacity: 0.7;
-    }
-    100% {
-        transform: scale(1.5);
-        opacity: 0;
-    }
-}
-
-.has-scale-animation {
-    animation: smallScale 1.7s infinite
-}
-
-.has-delay-short {
-    animation-delay: 0.5s
-}
-
-.micro-anim-elm {
-    position: absolute;
-    background: $chatfaq-prompt-button-background-color-light;
-
-    &.dark-mode {
-        background: $chatfaq-prompt-button-background-color-dark;
-    }
-
-    border-radius: 4px;
-    top: 0;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 100%;
-    width: 100%;
-}
-
 </style>

@@ -3,8 +3,8 @@ images:
     context: admin
     dockerfile: Dockerfile
   - id: back
-    context: back
-    dockerfile: Dockerfile
+    context: .
+    dockerfile: back/Dockerfile
 
 components:
   - id: admin
@@ -14,7 +14,11 @@ components:
   - id: back
     image: back
     envs: [back]
-    size_hint: ram >= 512m
+    size_hint: ram >= 1g
+  - id: chatfaq-migrate
+    image: back
+    envs: [back]
+    size_hint: ram >= 1g
 
 ingresses:
   - match:
@@ -51,7 +55,7 @@ envs:
   admin:
     NUXT_PROXY_OPTIONS_TARGET: '${{ components::back.private_url }}'
     NUXT_API_URL: '${{ components::back.private_url }}'
-    NUXT_PUBLIC_CHATFAQ_WS: 'wss://${{ domains::back.name }'
+    NUXT_PUBLIC_CHATFAQ_WS: 'wss://${{ domains::back.name }}'
     SENTRY_DSN: '${{ vars::SENTRY_DSN_ADMIN }}'
     SENTRY_ENVIRONMENT: '${{ deployment::env.name }}'
   back:
@@ -73,3 +77,7 @@ envs:
     DO_REGION: '${{ vars::AWS_S3_REGION_NAME }}'
     OPENAI_API_KEY: '${{ secrets::OPENAI_API_KEY }}'
     USE_RAY: 'False'
+    INTERNAL_WS_URL: '${{ vars::INTERNAL_WS_URL }}'
+    BACKEND_TOKEN: '${{ secrets::BACKEND_TOKEN }}'
+    AZOR_PRIVATE_KEY: '${{ secrets::AZOR_PRIVATE_KEY }}'
+    GOOGLE_API_KEY: '${{ secrets::GOOGLE_API_KEY }}'

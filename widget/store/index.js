@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 
 export const useGlobalStore = defineStore('globalStore', {
     state: () => {
-        return {
+        const _state = {
             fsmDef: undefined,
             chatfaqWS: undefined,
             chatfaqAPI: undefined,
@@ -16,16 +16,20 @@ export const useGlobalStore = defineStore('globalStore', {
             fullScreen: false,
             sourcesFirst: false,
             hideSources: false,
+            showToolMessages: false,
             noHeader: false,
             previewMode: false,
             opened: false,
             fitToParent: false,
             stickInputPrompt: false,
+            notRenderableStackTypes: [],
             conversations: [],
             messages: [],
             selectedConversations: [],
             initialSelectedPlConversationId: undefined,
             selectedPlConversationId: undefined,
+            conversationClosed: false,
+            promptWithText: false,
             // The value of this properties (scrollToBottom, feedbackSent) is irrelevant, what it
             // really matters is the fact that its value changed, which happens every time "New Conversation" button is
             // clicked, then other components will subscribe for any change and react to the fact that has been clicked
@@ -36,9 +40,17 @@ export const useGlobalStore = defineStore('globalStore', {
             downloading: false,
             isPhone: false,
             initialConversationMetadata: {},
+            stateOverride: undefined,
             customIFramedMsgs: {},
+            splitScreenIframe: null,
             speechRecognition: false,
+            speechRecognitionTranscribing: false,
             speechRecognitionAutoSend: false,
+            speechRecognitionAlwaysOn: false,
+            speechRecognitionLang: 'en-US',
+            speechRecognitionPhraseActivation: undefined,
+            speechRecognitionInterimResults: false,
+            speechRecognitionBeep: false,
             allowAttachments: false,
             authToken: undefined,
             messagesToBeSentSignal: 0,
@@ -47,7 +59,15 @@ export const useGlobalStore = defineStore('globalStore', {
             enableLogout: false,
             enableResend: false,
             resendMsgId: undefined,
+            speechSynthesisSupported: 'speechSynthesis' in window || 'webkitSpeechSynthesis' in window,
+            speechSynthesisEnabled: false,
+            speechSynthesisPitch: 1,
+            speechSynthesisRate: 1,
+            speechSynthesisVoices: "",
+            speechVoicesInitialized: false,
         }
+        initializeSpeechVoices(_state)
+        return _state
     },
     actions: {
         async gatherConversations() {
@@ -82,6 +102,8 @@ export const useGlobalStore = defineStore('globalStore', {
             });
             response = await response.json();
             this.messages = response.msgs_chain
+            const messagesChangeEvent = new CustomEvent("chatfaq-messages-change", {detail: this.messages});
+            document.dispatchEvent(messagesChangeEvent);
             this.selectedPlConversationId = _selectedPlConversationId;
         },
         createNewConversation(selectedPlConversationId) {
@@ -96,6 +118,9 @@ export const useGlobalStore = defineStore('globalStore', {
                 this.messages[index] = message
             else
                 this.messages.push(message)
+            const messagesChangeEvent = new CustomEvent("chatfaq-messages-change", {detail: this.messages});
+            document.dispatchEvent(messagesChangeEvent);
+
         },
         setPreviewMode() {
             this.previewMode = true
@@ -199,15 +224,66 @@ export const useGlobalStore = defineStore('globalStore', {
         getMessageById: (state) => (id) => {
             return state.messages.find(m => m.id === id)
         },
-        getPrevMsg: (state) => (msg) => {
+        getPrevMsg: (state) => (msg, condition) => {
             const index = state.messages.findIndex(m => m === msg)
             if (index === -1 || index === 0)
                 return {}
-            return state.messages[index - 1]
+            // return the message previously that satisfies the condition if
+            if (condition) {
+                for (let i = index - 1; i >= 0; i--) {
+                    if (condition(state.messages[i]))
+                        return state.messages[i]
+                }
+            } else {
+                return state.messages[index - 1]
+            }
         },
         customIFramedMsg: (state) => (id) => {
             if (state.customIFramedMsgs)
                 return state.customIFramedMsgs[id]
+        },
+        getFeedbackData: (state) => async (msgSourceId) => {
+            if (state.previewMode)
+                return
+
+            const headers = {}
+            if (state.authToken)
+                headers.Authorization = `Token ${state.authToken}`;
+
+            let response = await chatfaqFetch(
+                state.chatfaqAPI + `/back/api/broker/user-feedback/?message_source=${msgSourceId}`, { headers }
+            )
+            response = await response.json();
+            if (response.results && response.results.length) {
+                return response.results[0].feedback_data
+            }
+        },
+
+        promptEditable: (state) => {
+            return !(state.conversationClosed || state.speechRecognitionTranscribing)
+        },
+        canSendMsg: (state) => {
+            return !state.waitingForResponse && !state.disconnected && !state.speechRecognitionTranscribing && !state.conversationClosed
         }
     }
 })
+
+
+function initializeSpeechVoices(state) {
+    if ('speechSynthesis' in window || 'webkitSpeechSynthesis' in window) {
+        const speechSynthesis = window.speechSynthesis || window.webkitSpeechSynthesis;
+
+        function populateVoiceList() {
+            if (typeof speechSynthesis === "undefined")
+                return;
+            state.speechSynthesisVoices = speechSynthesis.getVoices();
+            state.speechVoicesInitialized = true;
+        }
+
+        if (typeof speechSynthesis !== "undefined") {
+            speechSynthesis.onvoiceschanged = populateVoiceList;
+        }
+        populateVoiceList()
+    }
+    return false
+}
