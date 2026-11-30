@@ -45,8 +45,8 @@ importers:
         specifier: ^13.9.0
         version: 13.9.0(vue@3.5.45(typescript@6.0.3))
       chatfaq-widget:
-        specifier: git+https://github.com/ChatFAQ/ChatFAQ.git#934899c483bbaf35f99acc82384b08e856495373&path:/widget
-        version: https://codeload.github.com/ChatFAQ/ChatFAQ/tar.gz/934899c483bbaf35f99acc82384b08e856495373#path:/widget(@types/node@26.6.6)(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(jiti@2.7.0)(rollup@4.68.7)(terser@5.51.2)(typescript@6.0.3)(yaml@2.9.1)
+        specifier: git+https://github.com/ChatFAQ/ChatFAQ.git#f38fcb4d3ad6a387fc23bdc5ac84e2a1fd9fb132&path:/widget
+        version: https://codeload.github.com/ChatFAQ/ChatFAQ/tar.gz/f38fcb4d3ad6a387fc23bdc5ac84e2a1fd9fb132#path:/widget(@types/node@26.6.6)(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(jiti@2.7.0)(rollup@4.68.7)(terser@5.51.2)(typescript@6.0.3)(yaml@2.9.1)
       defu:
         specifier: ^6.1.4
         version: 6.1.7
@@ -2171,8 +2171,8 @@ packages:
     resolution: {integrity: sha512-oKnbhFyRIXpUuez8iBMmyEa4nbj4IOQyuhc/wy9kY7/WVPcwIO9VA668Pu8RkO7+0G76SLROeyw9CpQ061i4mA==}
     engines: {node: '>=10'}
 
-  chatfaq-widget@https://codeload.github.com/ChatFAQ/ChatFAQ/tar.gz/934899c483bbaf35f99acc82384b08e856495373#path:/widget:
-    resolution: {gitHosted: true, integrity: sha512-IZcXgzNad48JxvbvanqEne5QPQf/2OZrEiq7RNWyPoj69OoU22hFbo+gFKLoyQH1uPS1nCj83QWHuZ2UnN6i+w==, path: widget, tarball: https://codeload.github.com/ChatFAQ/ChatFAQ/tar.gz/934899c483bbaf35f99acc82384b08e856495373}
+  chatfaq-widget@https://codeload.github.com/ChatFAQ/ChatFAQ/tar.gz/f38fcb4d3ad6a387fc23bdc5ac84e2a1fd9fb132#path:/widget:
+    resolution: {gitHosted: true, integrity: sha512-W9TiLaD39FlbocBN2+yNiRglFBwt/F1Y3koBYy+XU+yckMnRRieLLsdrJv/GR3+zqe9YHwgbQY03DTbhXdeAFA==, path: widget, tarball: https://codeload.github.com/ChatFAQ/ChatFAQ/tar.gz/f38fcb4d3ad6a387fc23bdc5ac84e2a1fd9fb132}
     version: 0.2.18
 
   chokidar@4.0.3:
@@ -6938,7 +6938,7 @@ snapshots:
       ansi-styles: 4.3.0
       supports-color: 7.2.0
 
-  chatfaq-widget@https://codeload.github.com/ChatFAQ/ChatFAQ/tar.gz/934899c483bbaf35f99acc82384b08e856495373#path:/widget(@types/node@26.6.6)(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(jiti@2.7.0)(rollup@4.68.7)(terser@5.51.2)(typescript@6.0.3)(yaml@2.9.1):
+  chatfaq-widget@https://codeload.github.com/ChatFAQ/ChatFAQ/tar.gz/f38fcb4d3ad6a387fc23bdc5ac84e2a1fd9fb132#path:/widget(@types/node@26.6.6)(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(jiti@2.7.0)(rollup@4.68.7)(terser@5.51.2)(typescript@6.0.3)(yaml@2.9.1):
     dependencies:
       '@babel/traverse': 7.29.14
       '@gtm-support/vue-gtm': 3.2.0(@vue/compiler-sfc@3.5.45)(esbuild@0.28.2)(pinia@3.0.4(typescript@6.0.3)(vue@3.5.45(typescript@6.0.3)))(rollup@4.68.7)(vite@7.3.8(@types/node@26.6.6)(jiti@2.7.0)(sass@1.89.2)(terser@5.51.2)(yaml@2.9.1))(vue@3.5.45(typescript@6.0.3))(webpack@5.112.2(esbuild@0.28.2)(postcss@8.5.33))
