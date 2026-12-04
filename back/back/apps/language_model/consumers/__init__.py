@@ -274,8 +274,8 @@ async def query_llm(
         )
         return
 
-    conv = await database_sync_to_async(Conversation.objects.get)(pk=conversation_id)
     if use_conversation_context:
+        conv = await database_sync_to_async(Conversation.objects.get)(pk=conversation_id)
         prev_messages = format_msgs_chain_to_llm_context(
             await database_sync_to_async(list)(conv.get_msgs_chain())
         )
