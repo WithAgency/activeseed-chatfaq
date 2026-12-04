@@ -252,3 +252,6 @@ chat_rag/data/
 chat_rag/examples/
 */.ragatouille/*
 /back/dump.rdb
+
+# Local agent instructions
+/AGENTS.md
