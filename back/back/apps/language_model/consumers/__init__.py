@@ -251,6 +251,9 @@ async def query_llm(
     stream: bool = False,
     error_handler: Callable[[dict], Awaitable[None]] = None,
 ):
+    """Run an LLM request without requiring a persisted conversation when
+    the caller supplies messages and disables conversation context.
+    """
     try:
         llm_config = await database_sync_to_async(LLMConfig.enabled_objects.get)(
             name=llm_config_name
