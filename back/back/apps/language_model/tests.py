@@ -7,7 +7,7 @@ from back.apps.language_model.consumers import query_llm
 
 
 class QueryLLMConversationContextTests(SimpleTestCase):
-    """Keep history-free evaluation calls independent of stored conversations."""
+    """Keep history-free requests independent of stored conversations."""
 
     async def test_explicit_messages_do_not_require_a_stored_conversation(self):
         """A fully supplied prompt must not look up an artificial evaluation ID."""
@@ -36,8 +36,11 @@ class QueryLLMConversationContextTests(SimpleTestCase):
     async def _run_request(self, messages, *, use_conversation_context):
         """Exercise the real request route without database or provider access."""
         config = SimpleNamespace(
-            llm_type="openai", llm_name="test", base_url=None,
-            model_max_length=1024, api_key=None,
+            llm_type="openai",
+            llm_name="test",
+            base_url=None,
+            model_max_length=1024,
+            api_key=None,
         )
         model = SimpleNamespace(aparse=AsyncMock(return_value={"ok": True}))
         conversation = SimpleNamespace(get_msgs_chain=MagicMock(return_value=[]))
@@ -45,7 +48,10 @@ class QueryLLMConversationContextTests(SimpleTestCase):
         get_conversation = MagicMock(return_value=conversation)
 
         def direct_async(func):
+            """Keep the request path asynchronous while bypassing real DB adapters."""
+
             async def call(*args, **kwargs):
+                """Return the mocked database result without a running database."""
                 return func(*args, **kwargs)
 
             return call
@@ -74,8 +80,11 @@ class QueryLLMConversationContextTests(SimpleTestCase):
             ),
         ):
             result = [
-                chunk async for chunk in query_llm(
-                    "test", "123", messages=messages,
+                chunk
+                async for chunk in query_llm(
+                    "test",
+                    "123",
+                    messages=messages,
                     use_conversation_context=use_conversation_context,
                     response_schema={"type": "object"},
                 )
