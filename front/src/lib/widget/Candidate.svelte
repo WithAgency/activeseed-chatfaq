@@ -1035,7 +1035,8 @@
     .message-entry.human.uploaded-entry :global(.attachment-file) { width: 225px; max-width: 100%; gap: 14px; }
     .chat-prompt-wrapper { position: relative; grid-row: 3; display: flex; align-items: center; gap: 8px; margin-inline: 1px; padding: 24px; background-color: var(--chatfaq-color-chat-background-light, #dfdaea); }
     .candidate.full-screen .chat-prompt-wrapper { transform: translateY(-1px); }
-    .chat-prompt { flex: 1; min-width: 0; height: 40px; max-height: 190px; padding: 9px 16px; border: 1px solid var(--chatfaq-color-chatInput-border-light, #9c99a4); border-radius: 4px; box-shadow: 0 4px 4px var(--chatfaq-box-shadows-color, #00000018); color: inherit; background: transparent; resize: none; font: 600 14px/19px "ChatFAQ Open Sans", "Open Sans", sans-serif; }
+    /* Center the first line within the 60px field without hiding a second typed line. */
+    .chat-prompt { flex: 1; min-width: 0; box-sizing: border-box; height: 60px; max-height: 190px; padding: 19px 16px 0; border: 1px solid var(--chatfaq-color-chatInput-border-light, #9c99a4); border-radius: 4px; box-shadow: 0 4px 4px var(--chatfaq-box-shadows-color, #00000018); color: inherit; background: transparent; resize: none; font: 600 14px/19px "ChatFAQ Open Sans", "Open Sans", sans-serif; }
     .chat-prompt:focus { outline: 0; }
     .chat-prompt:focus-visible { border-bottom: 2px solid var(--chatfaq-color-chatMessageHuman-background-light, #139b16); }
     .chat-prompt::placeholder { font-style: italic; color: var(--chatfaq-color-chatPlaceholder-text-light, rgba(2, 12, 28, .6)); }
