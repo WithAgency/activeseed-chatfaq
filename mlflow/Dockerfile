@@ -1,7 +1,8 @@
 # MLflow behind the ChatFAQ login (see src/chatfaq_mlflow).
 FROM python:3.14-slim
 
-COPY --from=ghcr.io/astral-sh/uv:0.13 /uv /usr/local/bin/uv
+# uv from PyPI: the build platform can't pull from ghcr.io.
+RUN pip install --no-cache-dir uv==0.13.15
 
 ENV PYTHONUNBUFFERED=1 \
     UV_COMPILE_BYTECODE=1 \
