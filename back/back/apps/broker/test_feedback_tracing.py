@@ -3,10 +3,13 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, override_settings
 
 from back.apps.broker import feedback_tracing
 from back.apps.broker.views import UserFeedbackAPIViewSet
+
+
+_real_experiment = feedback_tracing._experiment
 
 
 class _InlineExecutor:
@@ -28,11 +31,10 @@ class FeedbackTracingTests(SimpleTestCase):
 
     def setUp(self):
         """Pretend MLflow is configured, inline the worker and skip set-up calls."""
+        configured = override_settings(MLFLOW_TRACKING_URI="http://mlflow.internal/mlflow")
+        configured.enable()
+        self.addCleanup(configured.disable)
         for patcher in (
-            patch.dict(
-                "os.environ",
-                {"MLFLOW_TRACKING_URI": "http://mlflow.internal/mlflow"},
-            ),
             patch.object(feedback_tracing, "_executor", _InlineExecutor()),
             patch.object(feedback_tracing, "_experiment", return_value="1"),
         ):
@@ -123,7 +125,7 @@ class FeedbackTracingTests(SimpleTestCase):
     def test_without_mlflow_or_trace_nothing_is_sent(self):
         """No URI means no export; no traced turn means nothing to attach to."""
         with (
-            patch.dict("os.environ", {"MLFLOW_TRACKING_URI": ""}),
+            override_settings(MLFLOW_TRACKING_URI=None),
             patch("mlflow.search_traces") as search,
         ):
             feedback_tracing.send_feedback_to_mlflow(self.feedback())
@@ -169,6 +171,28 @@ class FeedbackTracingTests(SimpleTestCase):
         ):
             feedback_tracing.send_feedback_to_mlflow(self.feedback())
         self.assertNotIn("secret", "".join(logs.output))
+
+    def test_client_is_configured_from_django_settings(self):
+        """URI, token and experiment come from settings.py, read once per process."""
+        with (
+            override_settings(
+                MLFLOW_TRACKING_URI="http://mlflow.internal/mlflow",
+                MLFLOW_TRACKING_TOKEN="gate-secret",
+                MLFLOW_EXPERIMENT_NAME="activeseed-test",
+            ),
+            patch.dict("os.environ", {}, clear=False),
+            patch.object(feedback_tracing, "_experiment_id", None),
+            patch("mlflow.set_tracking_uri") as tracking_uri,
+            patch("mlflow.set_experiment") as experiment,
+        ):
+            experiment.return_value.experiment_id = "7"
+            self.assertEqual(_real_experiment(), "7")
+            self.assertEqual(_real_experiment(), "7")
+            import os
+
+            self.assertEqual(os.environ["MLFLOW_TRACKING_TOKEN"], "gate-secret")
+        tracking_uri.assert_called_once_with("http://mlflow.internal/mlflow")
+        experiment.assert_called_once_with("activeseed-test")
 
     def test_create_and_update_export_only_after_commit(self):
         """An uncommitted POST or PATCH must not produce a ghost feedback."""

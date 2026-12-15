@@ -343,3 +343,10 @@ with EnvManager(model_w_django) as env:
     INTERNAL_WS_URL = env.get("INTERNAL_WS_URL", default="ws://localhost:8000")
     BACKEND_TOKEN = env.get("BACKEND_TOKEN", default="")
 
+    # MLflow (mlflow component, internal URL): widget feedback is attached to
+    # the FSM's traces. Optional so local setups without MLflow keep working;
+    # snow.yml always sets them, and the defaults also cover the build mode.
+    MLFLOW_TRACKING_URI = env.get("MLFLOW_TRACKING_URI", default=None)
+    MLFLOW_TRACKING_TOKEN = env.get("MLFLOW_TRACKING_TOKEN", default=None)
+    MLFLOW_EXPERIMENT_NAME = env.get("MLFLOW_EXPERIMENT_NAME", default="activeseed")
+

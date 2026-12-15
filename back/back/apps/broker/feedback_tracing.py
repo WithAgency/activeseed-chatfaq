@@ -4,6 +4,8 @@ import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
 
+from django.conf import settings
+
 logger = logging.getLogger(__name__)
 
 FEEDBACK_NAME = "user_feedback"
@@ -63,14 +65,19 @@ def feedback_assessment(fields):
 
 
 def _experiment():
-    """Point the client at the internal MLflow once per process."""
+    """Point the client at the internal MLflow once per process.
+
+    MLflow's client only reads its token from the ``MLFLOW_TRACKING_TOKEN``
+    environment variable, so the setting is handed over there.
+    """
     global _experiment_id
     if _experiment_id is None:
         import mlflow
 
-        mlflow.set_tracking_uri(os.environ["MLFLOW_TRACKING_URI"])
-        name = os.getenv("MLFLOW_EXPERIMENT_NAME") or "activeseed"
-        _experiment_id = mlflow.set_experiment(name).experiment_id
+        if settings.MLFLOW_TRACKING_TOKEN:
+            os.environ["MLFLOW_TRACKING_TOKEN"] = settings.MLFLOW_TRACKING_TOKEN
+        mlflow.set_tracking_uri(settings.MLFLOW_TRACKING_URI)
+        _experiment_id = mlflow.set_experiment(settings.MLFLOW_EXPERIMENT_NAME).experiment_id
     return _experiment_id
 
 
@@ -136,7 +143,7 @@ def _export(feedback_id, session_id, fields):
 
 def send_feedback_to_mlflow(feedback):
     """Queue a saved feedback for export; returns at once and never raises."""
-    if not os.getenv("MLFLOW_TRACKING_URI"):
+    if not settings.MLFLOW_TRACKING_URI:
         return
     try:
         messages = [
