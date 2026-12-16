@@ -7,7 +7,7 @@ served at `https://<chatfaq domain>/mlflow/`.
   per conversation turn, when `ACTIVESEED_TRACING=on` for its environment.
   The backend attaches widget feedback to the conversation's latest turn
   (`back/apps/broker/feedback_tracing.py`).
-- **Storage:** MLflow's own database (`mlflow`) in the app's PostgreSQL
+- **Storage:** MLflow's own database (`tracking`) in the app's PostgreSQL
   cluster. Traces and datasets are stored there; the container keeps nothing
   that matters.
 - **Login:** MLflow's login doesn't match ours, so this package plugs into

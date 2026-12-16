@@ -61,7 +61,8 @@ resources:
   pg_databases:
     - id: psql
       cluster: psql
-    - id: mlflow
+    # Not `mlflow`: DO app specs reject a database named like a component.
+    - id: tracking
       cluster: psql
 
 envs:
@@ -99,7 +100,7 @@ envs:
     INTERNAL_WS_URL: '${{ vars::INTERNAL_WS_URL }}'
     BACKEND_TOKEN: '${{ secrets::BACKEND_TOKEN }}'
   mlflow:
-    MLFLOW_DATABASE_URL: '${{ resources::pg_databases.mlflow.url }}'
+    MLFLOW_DATABASE_URL: '${{ resources::pg_databases.tracking.url }}'
     # Every request needs a ChatFAQ login, checked against the backend.
     CHATFAQ_AUTH_URL: '${{ components::back.private_url }}/back/api/people/'
     MLFLOW_GATE_TOKEN: '${{ secrets::MLFLOW_GATE_TOKEN }}'
