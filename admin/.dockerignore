@@ -1,7 +1,5 @@
-node_modules/
-.nuxt/
-.output/
-.env*
-*.key
-*.pem
-credentials*
+node_modules
+.svelte-kit
+build
+.env
+.env.*

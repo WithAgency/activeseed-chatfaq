@@ -5,6 +5,7 @@
     import MessageText from "./MessageText.svelte";
     import Attachment from "./Attachment.svelte";
     import EmbeddedMessage from "./EmbeddedMessage.svelte";
+    import ConversationFeedback from "./ConversationFeedback.svelte";
     import Logo from "./Logo.svelte";
     import { SpeechInput, SpeechOutput, type RecognitionConstructor, type Utterance, type UtteranceConstructor } from "./speech";
     import { referenceImages, safeHttpUrl } from "./urls";
@@ -17,6 +18,7 @@
     import { scopedCustomCss } from "./custom-css";
     import { groupFeedback } from "./feedback-groups";
     import { visibleLayers } from "./visible-layers";
+    import { isMobileLandscape } from "./viewport";
     import {
         ChatTransport, deleteConversations, downloadConversations, getWidgetUserId,
         loadConversations, loadMessages, loadWidgetConfig, renameConversation,
@@ -47,6 +49,9 @@
     let subtitle = $state("");
     let draft = $state("");
     let viewportWidth = $state(1024);
+    let viewportHeight = $state(768);
+    let blockMobileLandscape = $state(false);
+    const landscapeBlocked = $derived(blockMobileLandscape && isMobileLandscape(viewportWidth, viewportHeight));
     let promptIndex = -1;
     let connected = $state(false);
     let busy = $state(true);
@@ -64,8 +69,18 @@
     let fullScreen = $state(false);
     let fitToParent = $state(false);
     let onlyChat = $state(false);
+    let noMenu = $state(false);
+    let noMaximize = $state(false);
+    let noFeedbackToast = $state(false);
+    let noCopyToClipboard = $state(false);
+    let enableConversationFeedback = $state(false);
     let stickInputPrompt = $state(false);
     let splitScreenUrl = $state<string | null>(null);
+    let iframeTakeover = $state(false);
+    let iframeDelay = 0;
+    let takeoverTimer: ReturnType<typeof setTimeout> | undefined;
+    let feedbackToast = $state(false);
+    let feedbackToastTimer: ReturnType<typeof setTimeout> | undefined;
     let splitWidth = $state(50);
     let candidateElement = $state<HTMLElement>();
     let hostElement: HTMLElement | undefined;
@@ -87,7 +102,11 @@
     let awaitingReply = $state(false);
     let allowAttachments = $state(true);
     let previewMode = $state(false);
-    let embeddedTypes = $state<Record<string, { src?: string; scrolling?: string }>>({});
+    let embeddedTypes = $state<Record<string, {
+        src?: string; scrolling?: string; fullWidth?: boolean;
+        mobileNoMargins?: boolean; desktopNoMargins?: boolean; noPadding?: boolean;
+        dynamicHeight?: boolean; messages?: string[];
+    }>>({});
     let scope = $state("");
     let log = $state<HTMLElement>();
     let selectionGeneration = 0;
@@ -100,8 +119,30 @@
         new CustomEvent("chatfaq-messages-change", { detail: messages }),
     );
 
+    /** Keep iframe follow-ups local and unique even if rotation recreates the frame. */
+    function showIframeMessages(sourceId: string, texts: string[]) {
+        if (messages.some((entry) => entry.iframe_source_stack_id === sourceId)) return;
+        messages = [...messages, ...texts.map((text): WidgetMessage => ({
+            stack_id: crypto.randomUUID(),
+            sender: { type: "bot", platform: "WS" },
+            stack: [{ type: "message", payload: { content: text } }],
+            iframe_source_stack_id: sourceId,
+            last: true,
+        }))];
+        notifyMessages();
+        log?.scrollTo({ top: log.scrollHeight });
+    }
+
     /** A broker may stream updates for one stack; replace by stack_id, as Vue does. */
     function receive(message: WidgetMessage) {
+        // The broker controls iframe takeover; the old prop alone never triggered it.
+        if (!iframeTakeover && !takeoverTimer
+            && message.stack?.some((layer) => layer.type === "showIframeFullScreen")) {
+            takeoverTimer = setTimeout(() => {
+                iframeTakeover = true;
+                takeoverTimer = undefined;
+            }, iframeDelay * 1000);
+        }
         const firstBrokerReply = message.sender?.type === "bot" && !brokerHasReplied;
         if (message.sender?.type === "bot") brokerHasReplied = true;
         const index = message.stack_id
@@ -138,6 +179,7 @@
 
     /** Keep async history responses from an older selection out of the active chat. */
     async function selectConversation(item: Conversation) {
+        resetTakeover();
         const id = String(item.platform_conversation_id);
         // Keep the last usable chat even when another history selection is still loading.
         restorePoint ??= {
@@ -192,6 +234,7 @@
     }
 
     function newConversation() {
+        resetTakeover();
         const id = String(Math.floor(Math.random() * 1_000_000_000));
         ++selectionGeneration;
         restorePoint = undefined;
@@ -247,6 +290,22 @@
         splitOverride = true;
         splitWidth = 50;
         splitScreenUrl = safeHttpUrl(value, window.location.origin);
+        if (!splitScreenUrl) resetTakeover();
+    }
+
+    /** A new conversation or removed iframe must not inherit a pending broker takeover. */
+    function resetTakeover() {
+        clearTimeout(takeoverTimer);
+        takeoverTimer = undefined;
+        iframeTakeover = false;
+    }
+
+    /** Show feedback confirmation unless the opt-out is set. */
+    function notifyFeedbackSent() {
+        if (noFeedbackToast) return;
+        feedbackToast = true;
+        clearTimeout(feedbackToastTimer);
+        feedbackToastTimer = setTimeout(() => (feedbackToast = false), 3000);
     }
 
     /** Reset at the message before the selected human turn, as Vue does. */
@@ -267,6 +326,7 @@
 
     /** A conversation is created by the first broker reply, not by opening the socket. */
     async function toggleHistory() {
+        if (noMenu) return;
         historyOpen = !historyOpen;
         if (!historyOpen || !connection) return;
         try {
@@ -433,11 +493,19 @@
                 fullScreen = options.fullScreen === true;
                 fitToParent = options.fitToParent === true;
                 onlyChat = options.onlyChat === true;
+                noMenu = options.noMenu === true;
+                noMaximize = options.noMaximize === true;
+                noFeedbackToast = options.noFeedbackToast === true;
+                noCopyToClipboard = options.noCopyToClipboard === true;
+                enableConversationFeedback = options.enableConversationFeedback === true;
+                blockMobileLandscape = options.blockMobileLandscape === true;
+                const delay = Number(options.showIframeFullScreenDelaySeconds);
+                iframeDelay = Number.isFinite(delay) && delay > 0 ? Math.min(delay, 2147483) : 0;
                 stickInputPrompt = options.stickInputPrompt === true;
                 if (!splitOverride) splitScreenUrl = safeHttpUrl(options.splitScreenIframe, window.location.origin);
                 opened = fullScreen || fitToParent;
                 maximized = !fullScreen && options.startSmallMode !== true;
-                historyOpen = !onlyChat && options.startWithHistoryClosed !== true && window.innerWidth > 600;
+                historyOpen = !onlyChat && !noMenu && options.startWithHistoryClosed !== true && window.innerWidth > 600;
                 hideSources = options.hideSources === true;
                 sourcesFirst = options.sourcesFirst === true;
                 enableResend = options.enableResend === true;
@@ -449,7 +517,7 @@
                 notRenderableStackTypes = Array.isArray(options.notRenderableStackTypes)
                     ? options.notRenderableStackTypes.filter((value): value is string => typeof value === "string") : [];
                 embeddedTypes = typeof options.customIFramedMsgs === "object" && options.customIFramedMsgs
-                    ? options.customIFramedMsgs as Record<string, { src?: string; scrolling?: string }> : {};
+                     ? options.customIFramedMsgs as typeof embeddedTypes : {};
                 themeStyle = document.createElement("style");
                 // Backend CSS is written for :root. Never let a candidate's
                 // theme overwrite another widget or the host document.
@@ -582,6 +650,8 @@
         void initialize();
         return () => {
             disposed = true;
+            resetTakeover();
+            clearTimeout(feedbackToastTimer);
             stopSplitResize();
             document.removeEventListener("request-text-message-send", requestedText);
             document.removeEventListener("request-message-send", requestedMessage);
@@ -597,18 +667,25 @@
     });
 </script>
 
-<svelte:window bind:innerWidth={viewportWidth} />
+<svelte:window bind:innerWidth={viewportWidth} bind:innerHeight={viewportHeight} />
 
 <div bind:this={hostElement} class="candidate-host" class:fit-to-parent={fitToParent} data-chatfaq-theme-scope={scope}>
 {#if opened}
+{#if landscapeBlocked}
+<div class="landscape-notice" role="alert">
+    <strong>{widgetText(language, "landscapewarning")}</strong>
+    <p>{widgetText(language, "portraitinstruction")}</p>
+</div>
+{:else}
 <section bind:this={candidateElement} class="candidate" class:dark class:full-screen={fullScreen} class:fit-to-parent={fitToParent}
     class:maximized class:history-open={historyOpen} class:only-chat={onlyChat}
     class:stick-input-prompt={stickInputPrompt} class:split-screen={!!splitScreenUrl}
+    class:iframe-takeover={!!splitScreenUrl && iframeTakeover}
     style:--split-ratio={splitWidth / 100}
     aria-label="ChatFAQ widget">
     <div class="conversation-pane chat-wrapper">
     {#if !onlyChat}<header>
-        <button class="history-toggle" type="button" aria-label={widgetText(language, "showhistory")}
+        {#if !noMenu}<button class="history-toggle" type="button" aria-label={widgetText(language, "showhistory")}
             aria-expanded={historyOpen} onclick={() => void toggleHistory()}>
             {#if historyOpen}
                 <svg class="desktop-arrow" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -622,10 +699,17 @@
                     <path d="M5 17H19M5 12H19M5 7H19" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
                 </svg>
             {/if}
-        </button>
-        <strong>{title}</strong>
-        {#if subtitle}<span>{subtitle}</span>{/if}
-        {#if !fullScreen}
+        </button>{/if}
+        <div class="header-text">
+            <strong>{title}</strong>
+            {#if subtitle}<span>{subtitle}</span>{/if}
+        </div>
+        {#if enableConversationFeedback}
+            {#key currentId}
+                <ConversationFeedback {connection} conversationId={currentId} {language} {previewMode} />
+            {/key}
+        {/if}
+        {#if !fullScreen && !noMaximize}
             <button class="size-toggle" type="button" aria-label={widgetText(language, maximized ? "minimize" : "maximize")}
                 onclick={() => (maximized = !maximized)}>
                 {#if maximized}
@@ -638,6 +722,8 @@
                     </svg>
                 {/if}
             </button>
+        {/if}
+        {#if !fullScreen}
             <button class="close-widget" type="button" aria-label={widgetText(language, "close")} onclick={() => (opened = false)}>
                 <svg width="24" height="25" viewBox="0 0 24 25" fill="none" aria-hidden="true">
                     <path d="M19 10.5L12 16.5L5 10.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -645,7 +731,7 @@
             </button>
         {/if}
     </header>{/if}
-    {#if historyOpen}
+    {#if historyOpen && !noMenu}
         <nav aria-label={widgetText(language, "conversationhistory")}>
             <button class="new-conversation" type="button" onclick={newConversation} disabled={busy}>
                 <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -773,14 +859,21 @@
             {@const firstType = layers[0]?.type}
             {@const iframeConfig = firstType === message.stack?.[0]?.type ? embeddedTypes[firstType] : undefined}
             {#if layers.length || feedbackGroups.byTarget.has(index)}
-            <div class="message-entry stack-wrapper stacks" class:human={message.sender?.type === "human"}
-                class:rich={["file_upload", "file_download", "star_rating", "text_feedback"].includes(firstType)}
-                class:attachment-entry={firstType === "file_download"}
+             <div class="message-entry stack-wrapper stacks" class:human={message.sender?.type === "human"}
+                 class:rich={["file_upload", "file_download", "star_rating", "text_feedback"].includes(firstType)}
+                 class:embedded-frame={!!iframeConfig?.src}
+                 class:full-width={iframeConfig?.fullWidth === true}
+                 class:mobile-no-margins={iframeConfig?.mobileNoMargins === true}
+                 class:desktop-no-margins={iframeConfig?.desktopNoMargins === true}
+                 class:no-padding={iframeConfig?.noPadding === true}
+                 class:attachment-entry={firstType === "file_download"}
                 class:uploaded-entry={firstType === "file_uploaded"}
                 class:feedback-text={firstType === "text_feedback"}
                 class:has-attached-feedback={feedbackGroups.byTarget.has(index)}>
-            {#if iframeConfig?.src}
+                {#if iframeConfig?.src}
                 <EmbeddedMessage source={iframeConfig.src} stack={layers} {maximized}
+                    dynamicHeight={iframeConfig.dynamicHeight === true} messages={iframeConfig.messages}
+                    onFollowUp={(texts) => showIframeMessages(messageRenderKey(message, index), texts)}
                     scrolling={iframeConfig.scrolling === "yes" || iframeConfig.scrolling === "no"
                         ? iframeConfig.scrolling : "auto"} />
                 {:else}
@@ -830,19 +923,21 @@
                             </svg>
                         </label>
                     </div>
-                {:else if layer.type === "thumbs_rating" && connection && typeof message.id === "number"}
+                {:else if (layer.type === "thumbs_rating" || layer.type === "thumbs_rating_without_details")
+                    && connection && typeof message.id === "number"}
                     {@const target = [...messages.slice(0, index)].reverse().find((previous) =>
                         typeof previous.id === "number" && !previous.stack?.some((part) =>
-                            ["thumbs_rating", "star_rating", "text_feedback"].includes(part.type)))}
+                            ["thumbs_rating", "thumbs_rating_without_details", "star_rating", "text_feedback"].includes(part.type)))}
                     {#if target && typeof target.id === "number"}
                         <Feedback {connection} source={message.id} target={target.id} {language}
-                            copyText={String(target.stack?.find((part) => ["message", "message_chunk", "text"].includes(part.type))?.payload?.content ?? "")} />
+                            noDetails={layer.type === "thumbs_rating_without_details"} onFeedbackSent={notifyFeedbackSent}
+                            copyText={noCopyToClipboard ? "" : String(target.stack?.find((part) => ["message", "message_chunk", "text"].includes(part.type))?.payload?.content ?? "")} />
                     {/if}
                 {:else if (layer.type === "star_rating" || layer.type === "text_feedback")
                     && connection && typeof message.id === "number"}
                     {@const target = [...messages.slice(0, index)].reverse().find((previous) =>
                         typeof previous.id === "number" && !previous.stack?.some((part) =>
-                            ["thumbs_rating", "star_rating", "text_feedback"].includes(part.type)))}
+                            ["thumbs_rating", "thumbs_rating_without_details", "star_rating", "text_feedback"].includes(part.type)))}
                     {#if target && typeof target.id === "number"}
                         <StructuredFeedback {connection} source={message.id} target={target.id}
                             type={layer.type} data={layer.payload ?? {}} {language} />
@@ -865,9 +960,10 @@
             {#if connection && feedbackGroups.byTarget.has(index)}
               <div class="attached-feedback">
                 {#each feedbackGroups.byTarget.get(index) ?? [] as attached}
-                    {#if attached.type === "thumbs_rating"}
+                    {#if attached.type === "thumbs_rating" || attached.type === "thumbs_rating_without_details"}
                         <Feedback {connection} source={attached.source} target={attached.target} {language}
-                            copyText={String(message.stack?.find((part) => ["message", "message_chunk", "text"].includes(part.type))?.payload?.content ?? "")} />
+                            noDetails={attached.type === "thumbs_rating_without_details"} onFeedbackSent={notifyFeedbackSent}
+                            copyText={noCopyToClipboard ? "" : String(message.stack?.find((part) => ["message", "message_chunk", "text"].includes(part.type))?.payload?.content ?? "")} />
                     {:else}
                         <StructuredFeedback {connection} source={attached.source} target={attached.target}
                             type={attached.type} data={attached.data} {language} />
@@ -917,14 +1013,16 @@
         {/if}
     </form>
     <p class="status" role="status">{widgetText(language, connected ? "connected" : "disconnected")}</p>
+    {#if feedbackToast}<p class="feedback-toast" role="status">{widgetText(language, "feedbacksent")}</p>{/if}
     </div>
     {#if splitScreenUrl}
-        <div class="split-divider" role="slider" tabindex="0" aria-label="Chat panel width"
+        {#if !iframeTakeover}<div class="split-divider" role="slider" tabindex="0" aria-label="Chat panel width"
             aria-orientation="horizontal" aria-valuemin="20" aria-valuemax="80" aria-valuenow={Math.round(splitWidth)}
-            onpointerdown={startSplitResize} onkeydown={resizeSplitWithKeyboard}></div>
+            onpointerdown={startSplitResize} onkeydown={resizeSplitWithKeyboard}></div>{/if}
         <div class="split-iframe"><iframe src={splitScreenUrl} title="Split-screen content" allowfullscreen></iframe></div>
     {/if}
 </section>
+{/if}
 {/if}
 {#if !fullScreen && !fitToParent}
     <button class="open-widget" class:opened type="button" aria-label={widgetText(language, opened ? "close" : "open")}
@@ -954,6 +1052,10 @@
     .candidate-host { position: fixed; right: 0; bottom: 0; z-index: 1000; font: 14px/1.5 "ChatFAQ Open Sans", "Open Sans", sans-serif; }
     /* Embedded chat stays below the host page's sticky header; popup keeps z-index: 1000. */
     .candidate-host.fit-to-parent { position: relative; right: auto; bottom: auto; z-index: auto; height: 100%; }
+    /* Only opted-in narrow landscape layouts replace the chat; other orientations stay interactive. */
+    .landscape-notice { position: absolute; right: 16px; bottom: 100px; display: grid; align-content: center; box-sizing: border-box; width: min(400px, calc(100dvw - 32px)); min-height: 180px; padding: 24px; border-radius: 10px; background: var(--chatfaq-color-chat-background-light, #dfdaea); color: var(--chatfaq-color-chatMessageBot-text-light, #020c1c); text-align: center; }
+    .landscape-notice p { margin: 8px 0 0; }
+    .candidate-host.fit-to-parent .landscape-notice { position: relative; right: auto; bottom: auto; width: 100%; height: 100%; }
     /* Vue uses a fixed history rail and a separate header/chat/composer column. */
     .candidate { position: absolute; right: 16px; bottom: 100px; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: 88px minmax(0, 1fr) 88px; width: 400px; height: 580px; overflow: hidden; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--chatfaq-color-menu-border, #4d4160); background: transparent; color: var(--chatfaq-color-chatMessageBot-text-light, #020c1c); }
     .candidate.history-open { grid-template-columns: 260px minmax(0, 1fr); }
@@ -969,14 +1071,15 @@
     /* A display:contents wrapper has no painted box; pass consumer background/backdrop to the visible chat cell. */
     .conversation-pane { display: contents; background-color: var(--chatfaq-color-chat-background-light, #dfdaea); }
     header, .messages, .chat-prompt-wrapper { grid-column: -2 / -1; min-width: 0; }
-    header { grid-row: 1; display: flex; align-items: center; gap: 16px; height: 88px; padding: 0 24px; border: 1px solid var(--chatfaq-color-menu-border, #4d4160); background: var(--chatfaq-color-menu-background, #34205c); color: var(--chatfaq-color-menu-text, white); }
+    header { grid-row: 1; display: flex; align-items: center; gap: 16px; height: 88px; padding: 0 24px; border: 1px solid var(--chatfaq-color-menu-border, #4d4160); background: var(--chatfaq-color-menu-background, linear-gradient(135deg, #463075 0%, #220d44 100%)); color: var(--chatfaq-color-menu-text, white); }
+    header .header-text { display: flex; align-items: center; gap: 16px; }
     header strong { position: relative; top: -2px; font-size: 16px; font-weight: 600; line-height: 22px; }
     header .history-toggle { flex: 0 0 40px; display: grid; place-items: center; width: 40px; height: 26px; padding: 0; border: 1px solid var(--chatfaq-color-menu-border, #4d4160); border-radius: 32px; color: inherit; background: transparent; line-height: 19px; text-align: center; cursor: pointer; }
     header .history-toggle:hover { background: var(--chatfaq-color-menuItem-background-hover, #ffffff22); }
     header .mobile-arrow { display: none; }
     header > button:not(.history-toggle) { display: grid; place-items: center; flex: 0 0 40px; width: 40px; height: 40px; margin-left: auto; padding: 0; background: transparent; color: inherit; border: 1px solid var(--chatfaq-color-menu-border, #665387); border-radius: 20px; cursor: pointer; }
     header .close-widget { display: none !important; }
-    nav { grid-column: 1; grid-row: 1 / 4; z-index: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: solid var(--chatfaq-color-menu-border, #4d4160); border-width: 1px 0 1px 1px; background: var(--chatfaq-color-menu-background, #34205c); color: var(--chatfaq-color-menu-text, white); letter-spacing: .5px; }
+    nav { grid-column: 1; grid-row: 1 / 4; z-index: 2; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; border: solid var(--chatfaq-color-menu-border, #4d4160); border-width: 1px 0 1px 1px; background: var(--chatfaq-color-menu-background, linear-gradient(135deg, #463075 0%, #220d44 100%)); color: var(--chatfaq-color-menu-text, white); letter-spacing: .5px; }
     nav button { color: inherit; background: transparent; border: 0; font: inherit; letter-spacing: inherit; text-align: left; cursor: pointer; }
     nav .new-conversation { display: flex; align-items: center; gap: 8px; height: 39px; flex: 0 0 39px; margin: 16px 8px 12px; padding: 0 8px; border-radius: 4px; background: var(--chatfaq-color-menuItem-background, #ffffff1a); font: 14px/19px "ChatFAQ Open Sans", "Open Sans", sans-serif; }
     nav .new-conversation svg { flex: 0 0 16px; }
@@ -1014,6 +1117,17 @@
     .history-footer:not(:has(> button[aria-pressed])) .brand { margin-top: 0; }
     .messages { grid-row: 2; overflow-y: auto; padding: 30px 24px 24px 25px; background-color: inherit; backdrop-filter: inherit; }
     .message-entry { margin-bottom: 16px; }
+    /* Match Vue's iframe card and allow per-message layout flags to override it. */
+    .message-entry.embedded-frame { box-sizing: border-box; padding: 9px 15px; border-radius: 6px; background: var(--chatfaq-color-chatMessageBot-background-light, #cac2da); }
+    .candidate.dark .message-entry.embedded-frame { background: var(--chatfaq-color-chatMessageBot-background-dark, #4d4160); }
+    .message-entry.embedded-frame.full-width { width: 100%; max-width: 100%; }
+    .message-entry.embedded-frame.no-padding { padding: 0; }
+    @media (max-width: 600px) {
+        .message-entry.embedded-frame.mobile-no-margins { width: calc(100% - 10px); max-width: calc(100% - 10px); margin-inline: 5px; }
+    }
+    @media (min-width: 601px) {
+        .message-entry.embedded-frame.desktop-no-margins { width: calc(100% - 10px); max-width: calc(100% - 10px); margin-inline: 5px; }
+    }
     /* Vue gives non-text broker stacks their own padded card, not the browser's native controls. */
     .message-entry.rich { width: fit-content; max-width: min(570px, calc(100% - 62px)); padding: 9px 15px; border-radius: 6px; background: var(--chatfaq-color-chatMessageBot-background-light, #cac2da); line-height: 19px; }
     .message-entry.rich.attachment-entry { width: 300px; }
@@ -1035,8 +1149,7 @@
     .message-entry.human.uploaded-entry :global(.attachment-file) { width: 225px; max-width: 100%; gap: 14px; }
     .chat-prompt-wrapper { position: relative; grid-row: 3; display: flex; align-items: center; gap: 8px; margin-inline: 1px; padding: 24px; background-color: var(--chatfaq-color-chat-background-light, #dfdaea); }
     .candidate.full-screen .chat-prompt-wrapper { transform: translateY(-1px); }
-    /* Center the first line within the 60px field without hiding a second typed line. */
-    .chat-prompt { flex: 1; min-width: 0; box-sizing: border-box; height: 60px; max-height: 190px; padding: 19px 16px 0; border: 1px solid var(--chatfaq-color-chatInput-border-light, #9c99a4); border-radius: 4px; box-shadow: 0 4px 4px var(--chatfaq-box-shadows-color, #00000018); color: inherit; background: transparent; resize: none; font: 600 14px/19px "ChatFAQ Open Sans", "Open Sans", sans-serif; }
+    .chat-prompt { flex: 1; min-width: 0; box-sizing: border-box; height: 40px; max-height: 190px; padding: 9px 16px; border: 1px solid var(--chatfaq-color-chatInput-border-light, #9c99a4); border-radius: 4px; box-shadow: 0 4px 4px var(--chatfaq-box-shadows-color, #00000018); color: inherit; background: transparent; resize: none; font: 600 14px/19px "ChatFAQ Open Sans", "Open Sans", sans-serif; }
     .chat-prompt:focus { outline: 0; }
     .chat-prompt:focus-visible { border-bottom: 2px solid var(--chatfaq-color-chatMessageHuman-background-light, #139b16); }
     .chat-prompt::placeholder { font-style: italic; color: var(--chatfaq-color-chatPlaceholder-text-light, rgba(2, 12, 28, .6)); }
@@ -1076,6 +1189,7 @@
     :global(.candidate .message-entry.has-attached-feedback:has(.feedback label) .with-sources) { padding-bottom: 20px; }
     .messages .unsupported { border: 1px dashed #ba841b; background: #fff9eb; }
     .error { position: absolute; bottom: 88px; right: 0; z-index: 1; padding: .5rem 1rem; color: #a12020; background: white; }
+    .feedback-toast { position: absolute; bottom: 90px; right: 24px; z-index: 2; padding: 8px 14px; border-radius: 6px; background: var(--chatfaq-color-chatMessageBot-background-light, #cac2da); }
     .candidate.stick-input-prompt .chat-prompt-wrapper { position: sticky; bottom: 0; z-index: 1; }
     /* Divide only the space remaining after the history rail and drag handle. */
     .candidate.split-screen { grid-template-columns: minmax(0, calc((100% - 8px) * var(--split-ratio))) 8px minmax(0, 1fr); }
@@ -1103,8 +1217,14 @@
         .candidate.history-open header .history-toggle { position: absolute; top: 31px; left: 281px; z-index: 3; height: 40px; background: #463075; border: 0; }
         .candidate.history-open header .desktop-arrow { display: none; }
         .candidate.history-open header .mobile-arrow { display: block; }
-        .candidate.history-open header strong, .candidate.history-open header > span { visibility: hidden; }
+        .candidate.history-open header .header-text { visibility: hidden; }
         header .size-toggle { display: none !important; }
         header .close-widget { display: grid !important; }
     }
+    /* A broker takeover temporarily gives the iframe the whole widget, even with history open. */
+    .candidate.split-screen.iframe-takeover { grid-template-columns: minmax(0, 1fr); }
+    .candidate.split-screen.iframe-takeover .conversation-pane,
+    .candidate.split-screen.iframe-takeover nav,
+    .candidate.split-screen.iframe-takeover.history-open::after { display: none; }
+    .candidate.split-screen.iframe-takeover .split-iframe { grid-column: 1 / -1; grid-row: 1 / -1; }
 </style>
