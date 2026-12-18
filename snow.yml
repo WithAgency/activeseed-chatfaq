@@ -1,7 +1,7 @@
 images:
   - id: admin
-    context: admin
-    dockerfile: Dockerfile
+    context: .
+    dockerfile: admin/Dockerfile
   - id: back
     context: .
     dockerfile: back/Dockerfile
@@ -67,9 +67,8 @@ resources:
 
 envs:
   admin:
-    NUXT_PROXY_OPTIONS_TARGET: '${{ components::back.private_url }}'
-    NUXT_API_URL: '${{ components::back.private_url }}'
-    NUXT_PUBLIC_CHATFAQ_WS: 'wss://${{ domains::back.name }}'
+    API_URL: '${{ components::back.private_url }}'
+    PUBLIC_CHATFAQ_WS: 'wss://${{ domains::back.name }}'
     SENTRY_DSN: '${{ vars::SENTRY_DSN_ADMIN }}'
     SENTRY_ENVIRONMENT: '${{ deployment::env.name }}'
   back:

@@ -15,6 +15,16 @@ front/static/widget/
 front/.env*
 front/**/.env*
 front/.cache/
+!admin/
+!admin/**
+
+admin/node_modules/
+admin/.svelte-kit/
+admin/build/
+admin/static/widget/
+admin/.env*
+admin/**/.env*
+admin/.cache/
 widget/node_modules/
 widget/dist/
 widget/.nuxt/

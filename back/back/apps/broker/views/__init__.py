@@ -26,6 +26,7 @@ from ..models.message import AdminReview, AgentType, Conversation, Message, User
 from ..serializers import (
     AdminReviewSerializer,
     ConsumerRoundRobinQueueSerializer,
+    ConversationFeedbackSerializer,
     ConversationMessagesSerializer,
     ConversationSerializer,
     StatsSerializer,
@@ -324,6 +325,13 @@ class Stats(APIView):
             },
             safe=False,
         )
+
+
+class ConversationFeedbackView(CreateAPIView):
+    """Keep conversation feedback available to opt-in widget embeds."""
+
+    serializer_class = ConversationFeedbackSerializer
+    permission_classes = [AllowAny]  # noqa: RUF012 - DRF expects a class-level list
 
 
 class FileUploadView(APIView):
