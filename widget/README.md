@@ -103,9 +103,9 @@ These settings default to off for other projects:
 - `noCopyToClipboard`: hide the copy-message action beside per-message feedback.
 - `showIframeFullScreen`: retained as a legacy embed option; in the original Cawl widget, this prop alone did not activate takeover. A broker layer with type `showIframeFullScreen` makes the configured split-screen iframe take over the widget.
 - `showIframeFullScreenDelaySeconds`: delay that broker-triggered takeover in seconds; defaults to zero. A new conversation or removal of the iframe cancels pending takeover.
-- `enableConversationFeedback`: show a conversation-level feedback form, separate from per-message ratings. It POSTs the public `conversation_id`, selected tags and optional comment to `/back/api/broker/conversation-feedback/`. The backend stores submissions even when optional Laminar tracing is not configured.
+- `enableConversationFeedback`: show a conversation-level feedback form, separate from per-message ratings. It POSTs the public `conversation_id`, selected tags and optional comment to `/back/api/broker/conversation-feedback/`, and the backend stores the submission.
 
-The backend exports conversation feedback to Laminar only if `LMNR_PROJECT_API_KEY` is set. `LMNR_BASE_URL`, `LMNR_HTTP_PORT`, and `LMNR_GRPC_PORT` are optional for custom/self-hosted Laminar instances. Export happens after the database commit and never blocks feedback persistence if telemetry fails.
+Conversation feedback is persisted only; it is not exported to an external tracing service.
 
 `initialConversationMetadata`: stringify JSON object with arbitrary metadata that will be sent and accessible in the SDK's FSM
 

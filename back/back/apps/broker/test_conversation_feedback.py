@@ -1,7 +1,5 @@
 """Conversation feedback stays optional and does not interfere with message votes."""
 
-from unittest.mock import patch
-
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
 from rest_framework.test import APIClient
@@ -29,25 +27,21 @@ class ConversationFeedbackValidationTests(SimpleTestCase):
 class ConversationFeedbackAPITests(TestCase):
     """The public socket conversation ID is not a database PK."""
 
-    def test_post_persists_feedback_and_schedules_optional_export(self):
+    def test_post_persists_feedback(self):
         conversation = Conversation.objects.create(platform_conversation_id="public-42")
-        with patch(
-            "back.apps.broker.views.send_conversation_feedback_to_laminar"
-        ) as export, self.captureOnCommitCallbacks(execute=True):
-            response = APIClient().post(
-                reverse("conversation-feedback"),
-                {
-                    "conversation_id": "public-42",
-                    "tags": ["rag_error"],
-                    "comment": "Test",
-                },
-                format="json",
-            )
+        response = APIClient().post(
+            reverse("conversation-feedback"),
+            {
+                "conversation_id": "public-42",
+                "tags": ["rag_error"],
+                "comment": "Test",
+            },
+            format="json",
+        )
         self.assertEqual(response.status_code, 201)
         stored = ConversationFeedback.objects.get()
         self.assertEqual(stored.conversation, conversation)
         self.assertEqual(stored.tags, ["rag_error"])
-        export.assert_called_once_with(stored)
 
     def test_unknown_conversation_does_not_create_feedback(self):
         response = APIClient().post(

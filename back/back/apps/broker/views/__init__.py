@@ -20,10 +20,7 @@ from rest_framework.viewsets import GenericViewSet
 from back.config.storage_backends import select_private_storage
 
 from ...language_model.stats import calculate_general_stats, calculate_response_stats
-from ..feedback_tracing import (
-    send_conversation_feedback_to_laminar,
-    send_feedback_to_laminar,
-)
+from ..feedback_tracing import send_feedback_to_mlflow
 from ..models import ConsumerRoundRobinQueue
 from ..models.message import AdminReview, AgentType, Conversation, Message, UserFeedback
 from ..serializers import (
@@ -208,12 +205,12 @@ class UserFeedbackAPIViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         """Export feedback only after the database transaction has committed."""
         feedback = serializer.save()
-        transaction.on_commit(lambda: send_feedback_to_laminar(feedback))
+        transaction.on_commit(lambda: send_feedback_to_mlflow(feedback))
 
     def perform_update(self, serializer):
         """Reflect edited feedback in a new trace for the same conversation."""
         feedback = serializer.save()
-        transaction.on_commit(lambda: send_feedback_to_laminar(feedback))
+        transaction.on_commit(lambda: send_feedback_to_mlflow(feedback))
 
     def check_object_permissions(self, request, obj):
         if obj.message_source.conversation.authentication_required:
@@ -335,12 +332,6 @@ class ConversationFeedbackView(CreateAPIView):
 
     serializer_class = ConversationFeedbackSerializer
     permission_classes = [AllowAny]  # noqa: RUF012 - DRF expects a class-level list
-
-    def perform_create(self, serializer):
-        """Send telemetry only after persistence, so export cannot block storage."""
-        feedback = serializer.save()
-        # Export only committed feedback; Laminar failures never roll back the POST.
-        transaction.on_commit(lambda: send_conversation_feedback_to_laminar(feedback))
 
 
 class FileUploadView(APIView):
