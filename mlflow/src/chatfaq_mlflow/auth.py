@@ -9,7 +9,7 @@ backend instead. It accepts:
   token (the FSM's) or ``MLFLOW_GATE_TOKEN`` (the backend, which has no
   ChatFAQ token of its own).
 
-Tokens and sessions are checked against ``/back/api/people/`` and accepted
+Tokens and sessions are checked against ``/back/api/people/people/`` and accepted
 ones are cached for a short while. Cross-site writes riding on the cookie are
 blocked by MLflow's own security middleware (``--cors-allowed-origins``).
 """

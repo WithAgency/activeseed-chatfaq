@@ -13,7 +13,7 @@ served at `https://<chatfaq domain>/mlflow/`.
 - **Login:** MLflow's login doesn't match ours, so this package plugs into
   MLflow's [custom authentication hook](https://mlflow.org/docs/latest/self-hosting/security/custom/)
   (`mlflow server --app-name chatfaq-auth`). Every request needs a ChatFAQ
-  login, checked against the backend's `/back/api/people/`:
+  login, checked against the backend's `/back/api/people/people/`:
   - people: the admin's `token` cookie, or Django's `sessionid`;
   - the FSM: its ChatFAQ token, as `MLFLOW_TRACKING_TOKEN`;
   - the backend: `MLFLOW_GATE_TOKEN`, a shared secret.
@@ -35,7 +35,7 @@ served at `https://<chatfaq domain>/mlflow/`.
 | Variable | Set to |
 |---|---|
 | `MLFLOW_DATABASE_URL` | MLflow's PostgreSQL database (`postgres://` is fine) |
-| `CHATFAQ_AUTH_URL` | `<backend internal URL>/back/api/people/` |
+| `CHATFAQ_AUTH_URL` | `<backend internal URL>/back/api/people/people/` |
 | `MLFLOW_GATE_TOKEN` | Secret shared with the backend's `MLFLOW_TRACKING_TOKEN` |
 | `MLFLOW_PUBLIC_URL` | `https://<chatfaq domain>`, allowed as `Host` and write `Origin` |
 | `MLFLOW_ALLOWED_HOSTS` | Extra `Host` values or URLs, comma-separated (the private URL) |
@@ -51,7 +51,7 @@ environment (any long random string).
 ```bash
 uv sync
 MLFLOW_DATABASE_URL=sqlite:///mlflow.db \
-CHATFAQ_AUTH_URL=http://localhost:8000/back/api/people/ \
+CHATFAQ_AUTH_URL=http://localhost:8000/back/api/people/people/ \
 MLFLOW_GATE_TOKEN=dev uv run chatfaq-mlflow
 ```
 

@@ -8,14 +8,14 @@ from pydantic import SecretStr
 from chatfaq_mlflow import auth
 from chatfaq_mlflow.settings import AuthSettings, ServerSettings
 
-AUTH_URL = "http://back.internal/back/api/people/"
+AUTH_URL = "http://back.internal/back/api/people/people/"
 GATE_TOKEN = "gate-secret"
 VALID_TOKEN = "fsm-token"
 VALID_SESSION = "django-session"
 
 
 class FakeBackend:
-    """``/back/api/people/``: logged in for the valid token or session only."""
+    """``/back/api/people/people/``: logged in for the valid token or session only."""
 
     def __init__(self, *, down: bool = False):
         self.calls = 0

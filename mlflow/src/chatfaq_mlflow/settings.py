@@ -22,7 +22,7 @@ class AuthSettings(BaseSettings):
 
     chatfaq_auth_url: str = Field(
         description="Backend endpoint that tells whether a token or session is logged in "
-        "(``<back private URL>/back/api/people/``).",
+        "(``<back private URL>/back/api/people/people/``).",
     )
     mlflow_gate_token: SecretStr | None = Field(
         default=None,

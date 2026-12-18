@@ -102,7 +102,7 @@ envs:
   mlflow:
     MLFLOW_DATABASE_URL: '${{ resources::pg_databases.mlflow.url }}'
     # Every request needs a ChatFAQ login, checked against the backend.
-    CHATFAQ_AUTH_URL: '${{ components::back.private_url }}/back/api/people/'
+    CHATFAQ_AUTH_URL: '${{ components::back.private_url }}/back/api/people/people/'
     MLFLOW_GATE_TOKEN: '${{ secrets::MLFLOW_GATE_TOKEN }}'
     # MLflow only accepts the Host/Origin values it knows: the public domain
     # (browsers, FSM) and its private URL (backend feedback).
