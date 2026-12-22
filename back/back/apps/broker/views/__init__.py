@@ -3,33 +3,36 @@ from io import BytesIO
 from zipfile import ZipFile
 
 import django_filters
+from django.db import transaction
 from django.db.models import Avg, Count, Q
 from django.db.models.functions import Trunc
 from django.http import HttpResponse, JsonResponse
 from django_filters.rest_framework import DjangoFilterBackend
-from rest_framework import mixins, viewsets, exceptions
+from rest_framework import exceptions, mixins, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.filters import OrderingFilter, SearchFilter
 from rest_framework.generics import CreateAPIView, UpdateAPIView
 from rest_framework.permissions import AllowAny
+from rest_framework.response import Response
+from rest_framework.views import APIView
 from rest_framework.viewsets import GenericViewSet
 
+from back.config.storage_backends import select_private_storage
+
 from ...language_model.stats import calculate_general_stats, calculate_response_stats
+from ..feedback_tracing import send_feedback_to_mlflow
 from ..models import ConsumerRoundRobinQueue
 from ..models.message import AdminReview, AgentType, Conversation, Message, UserFeedback
 from ..serializers import (
     AdminReviewSerializer,
     ConsumerRoundRobinQueueSerializer,
+    ConversationFeedbackSerializer,
     ConversationMessagesSerializer,
     ConversationSerializer,
     StatsSerializer,
     UserFeedbackSerializer,
 )
 from ..serializers.messages import MessageSerializer
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status
-from django.core.files.storage import default_storage
 
 
 class ConversationFilterSet(django_filters.FilterSet):
@@ -56,7 +59,11 @@ class ConversationFilterSet(django_filters.FilterSet):
         return queryset.filter(message__adminreview__isnull=val).distinct()
 
     def filter_user_feedback_exists(self, queryset, name, value):
-        return queryset.filter(message__userfeedback__isnull=False).distinct()
+        return queryset.filter(
+            message__in=Message.objects.filter(
+                Q(source_userfeedback_set__isnull=False) | Q(target_userfeedback_set__isnull=False)
+            )
+        ).distinct()
 
 
 class ConversationAPIViewSet(
@@ -96,13 +103,19 @@ class ConversationAPIViewSet(
 
     @action(methods=("get",), detail=False, permission_classes=[AllowAny])
     def from_sender(self, request, *args, **kwargs):
-        if not request.query_params.get("sender"):
-            return JsonResponse(
-                {"error": "sender is required"},
-                status=400,
-            )
+        # Use authenticated user's sender_uuid if available, otherwise fall back to query param
+        if request.user.is_authenticated:
+            sender_id = str(request.user.sender_uuid)
+        else:
+            sender_id = request.query_params.get("sender")
+            if not sender_id:
+                return JsonResponse(
+                    {"error": "sender is required"},
+                    status=400,
+                )
+
         results = []
-        for c in Conversation.conversations_from_sender(request.query_params.get("sender")):
+        for c in Conversation.conversations_from_sender(sender_id):
             if error := self._instance_permissions(c, request):
                 return error
             results.append(ConversationSerializer(c).data)
@@ -187,10 +200,20 @@ class UserFeedbackAPIViewSet(viewsets.ModelViewSet):
     queryset = UserFeedback.objects.all()
     permission_classes = [AllowAny]
     filter_backends = [DjangoFilterBackend, SearchFilter, OrderingFilter]
-    filterset_fields = ["id", "message"]
+    filterset_fields = ["id", "message_source", "message_target"]
+
+    def perform_create(self, serializer):
+        """Export feedback only after the database transaction has committed."""
+        feedback = serializer.save()
+        transaction.on_commit(lambda: send_feedback_to_mlflow(feedback))
+
+    def perform_update(self, serializer):
+        """Reflect edited feedback in a new trace for the same conversation."""
+        feedback = serializer.save()
+        transaction.on_commit(lambda: send_feedback_to_mlflow(feedback))
 
     def check_object_permissions(self, request, obj):
-        if obj.message.conversation.authentication_required:
+        if obj.message_source.conversation.authentication_required:
             if not request.user.is_authenticated:
                 raise exceptions.NotAuthenticated()
         return super().check_object_permissions(request, obj)
@@ -304,14 +327,119 @@ class Stats(APIView):
         )
 
 
+class ConversationFeedbackView(CreateAPIView):
+    """Keep conversation feedback available to opt-in widget embeds."""
+
+    serializer_class = ConversationFeedbackSerializer
+    permission_classes = [AllowAny]  # noqa: RUF012 - DRF expects a class-level list
+
+
 class FileUploadView(APIView):
+    """
+    API View for secure file upload and retrieval using presigned URLs.
+
+    POST: Upload a file to private storage and return metadata with presigned URL
+    GET: Retrieve a presigned URL for an existing file
+    """
+    permission_classes = [AllowAny]
+
     def post(self, request, format=None):
+        """Upload a file to private storage and return presigned URL for access."""
         file = request.FILES.get('file')
         if not file:
-            return Response({'error': 'No file provided'}, status=status.HTTP_400_BAD_REQUEST)
-        expire = request.data.get('expire', 3600)
-        # Save the file
-        file_name = default_storage.save(file.name, file)
-        file_url = default_storage.url(file_name, expire=expire)
+            return Response(
+                {'error': 'No file provided'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
 
-        return Response({'url': file_url}, status=status.HTTP_201_CREATED)
+        try:
+            # Get expiration time from request (default 1 hour)
+            expire_seconds = int(request.data.get('expire', 3600))
+            if expire_seconds > 86400:  # Max 24 hours
+                expire_seconds = 86400
+
+            # Use private storage for security
+            private_storage = select_private_storage()
+
+            # Save the file with a unique name
+            file_name = private_storage.save(file.name, file)
+
+            # Generate presigned URL for GET access
+            if hasattr(private_storage, 'generate_presigned_url_get'):
+                # S3 storage
+                presigned_url = private_storage.generate_presigned_url_get(
+                    file_name,
+                    expires_in=expire_seconds
+                )
+            else:
+                # Local storage fallback
+                presigned_url = private_storage.url(file_name)
+
+            return Response({
+                'file_name': file_name,
+                'content_type': file.content_type,
+                'presigned_url': presigned_url,
+                'expires_in': expire_seconds
+            }, status=status.HTTP_201_CREATED)
+
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to upload file: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+    def get(self, request, format=None):
+        """Generate a new presigned URL for an existing file."""
+        file_name = request.query_params.get('file_name')
+        if not file_name:
+            return Response(
+                {'error': 'file_name parameter is required'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            # Get expiration time from request (default 1 hour)
+            expire_seconds = int(request.query_params.get('expire', 3600))
+            if expire_seconds > 86400:  # Max 24 hours
+                expire_seconds = 86400
+
+            private_storage = select_private_storage()
+
+            # Check if file exists
+            if not private_storage.exists(file_name):
+                return Response(
+                    {'error': 'File not found'},
+                    status=status.HTTP_404_NOT_FOUND
+                )
+
+            # Generate presigned URL for GET access
+            if hasattr(private_storage, 'generate_presigned_url_get'):
+                # S3 storage
+                presigned_url = private_storage.generate_presigned_url_get(
+                    file_name,
+                    expires_in=expire_seconds
+                )
+            else:
+                # Local storage fallback
+                presigned_url = private_storage.url(file_name)
+
+            # Get file metadata
+            file_size = private_storage.size(file_name)
+
+            return Response({
+                'file_name': file_name,
+                'size': file_size,
+                'presigned_url': presigned_url,
+                'expires_in': expire_seconds
+            }, status=status.HTTP_200_OK)
+
+        except ValueError:
+            return Response(
+                {'error': 'Invalid expire parameter. Must be a number.'},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+        except Exception as e:
+            return Response(
+                {'error': f'Failed to generate presigned URL: {str(e)}'},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )

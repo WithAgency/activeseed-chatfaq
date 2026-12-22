@@ -2,8 +2,8 @@ from chatfaq_sdk import ChatFAQSDK
 from chatfaq_sdk.clients import llm_request, query_kis
 from chatfaq_sdk.fsm import FSMDefinition, State, Transition
 from chatfaq_sdk.layers import Message, StreamingMessage
+from chatfaq_sdk.types import CacheConfig
 from chatfaq_sdk.utils import convert_mml_to_llm_format
-
 
 """
 This FSM is a simple example of how to do RAG with the whole knowledge base, given that context windows are 
@@ -12,7 +12,7 @@ growing for some uses cases we may not need to do retrieval and just pass the wh
 
 
 async def send_greeting(sdk: ChatFAQSDK, ctx: dict):
-    yield Message("How can I help you today?", allow_feedback=False)
+    yield Message("How can I help you today?")
 
 
 async def send_rag_answer(sdk: ChatFAQSDK, ctx: dict):
@@ -20,7 +20,7 @@ async def send_rag_answer(sdk: ChatFAQSDK, ctx: dict):
 
     # Get all the knowledge items from the knowledge base
     # TODO: Replace with actual knowledge base name.
-    knowledge_base = "example_kb"
+    knowledge_base = "deepseek_v3_paper"
     knowledge_items = await query_kis(sdk, knowledge_base)
 
     # Create system prompt with context
@@ -35,20 +35,31 @@ If you cannot answer the question based on the provided information, say so."""
     else:
         system_prompt += "\n\nNo relevant information found."
 
-    # Prepare messages for LLM
-    messages.insert(0, {"role": "system", "content": system_prompt})
+    # Prepare messages for LLM and until which message we want to cache
+    messages.insert(
+        0,
+        {
+            "role": "system",
+            "content": system_prompt,
+            "cache_control": {"type": "ephemeral"},
+        },
+    )
 
     # Generate response
     generator = llm_request(
         sdk,
-        "gpt-4o",  # TODO: Replace with your actual LLM config name
+        "gemini-1.5-flash",  # TODO: Replace with your actual LLM config name
         use_conversation_context=False,
         conversation_id=ctx["conversation_id"],
         bot_channel_name=ctx["bot_channel_name"],
         messages=messages,
+        cache_config=CacheConfig(name="deepseek_v3_paper", ttl=3600),  # 1 hour
+        stream=True,
     )
 
-    yield StreamingMessage(generator, references=knowledge_items)
+    references = {"knowledge_items": [ki.dict() for ki in knowledge_items]}
+
+    yield StreamingMessage(generator, references=references)
 
 
 # Define states

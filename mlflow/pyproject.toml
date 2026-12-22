@@ -1,0 +1,39 @@
+[project]
+name = "chatfaq-mlflow"
+version = "0.1.0"
+description = "MLflow tracking server for ActiveSeed, behind the ChatFAQ login."
+readme = "README.md"
+requires-python = ">=3.14,<3.15"
+dependencies = [
+    # MLflow server (UI, tracking API, traces, evaluation datasets).
+    "mlflow==3.18.1",
+    # PostgreSQL driver for MLflow's SQLAlchemy store.
+    "psycopg[binary]>=3.3.10",
+    # Asks the ChatFAQ backend who is logged in.
+    "httpx>=0.28",
+    "pydantic-settings>=2.12",
+]
+
+[project.scripts]
+# Migrates the database, then starts `mlflow server` with the ChatFAQ login.
+chatfaq-mlflow = "chatfaq_mlflow.cli:main"
+
+# MLflow's own plugin hook: `mlflow server --app-name chatfaq-auth`.
+# See https://mlflow.org/docs/latest/self-hosting/security/custom/
+[project.entry-points."mlflow.app"]
+chatfaq-auth = "chatfaq_mlflow:create_app"
+
+[dependency-groups]
+dev = [
+    "pytest>=9",
+    "pytest-asyncio>=1.2",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.14"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
